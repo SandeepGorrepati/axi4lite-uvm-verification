@@ -34,17 +34,27 @@ On Verilator 5.052 + UVM 2020.3.1, seed 20261022, the full regression observed 3
 
 ## UVM architecture and tests
 
-The sequencer/driver drives `axi4lite_if`; the passive monitor publishes completed transactions to a scoreboard and functional-coverage subscriber. The scoreboard models byte updates and predicts response codes. The RAL adapter maps a 256-word `uvm_mem` onto bus transactions.
+The sequencer/driver drives `axi4lite_if`; the passive monitor publishes writes on first sampled BVALID and reads at the R handshake to a scoreboard and functional-coverage subscriber. The scoreboard models byte updates and predicts response codes. The RAL adapter maps a 256-word `uvm_mem` onto bus transactions.
 
 - `axi4lite_sanity_test`: ten write/read pairs.
 - `axi4lite_regression_test`: initialize all memory, directed corners, 48 write/read pairs covering every mask in three AW/W timing profiles, 16 additional write/read pairs, 40 random transactions, and directed/random DECERR traffic.
 - `axi4lite_ral_test`: eight RAL write/read pairs with operation-status and data checks.
+- `axi4lite_reset_test`: reset after AW-only, W-only, stalled B and stalled R, followed by readback and fresh traffic.
 
-Randomized AW/W launch delays and B/R response stalls range from zero to six cycles. The default driver serializes complete transactions; the monitor is not claimed to support arbitrary multiple outstanding/interleaved streams. Initialization is required because AXI does not guarantee unwritten memory contains zero. UVM mid-transaction reset recovery is not implemented; reset cancellation is tested in the independent protocol flow.
+Randomized AW/W launch delays and B/R response stalls range from zero to six cycles. The default driver serializes complete transactions; the monitor is not claimed to support arbitrary multiple outstanding/interleaved streams. Initialization is required because AXI does not guarantee unwritten memory contains zero. UVM reset testing accounts for discarded partial requests and retained committed memory. The [architecture notes](docs/ARCHITECTURE.md) specify reset sampling and scope.
 
-The interface assertions check known payloads, VALID/payload persistence, legal response codes for this DUT, and bounded completion. Write completion starts after both AW and W are accepted and does not require BREADY. Response bounds are this environment's contract, not an AXI protocol latency requirement.
+The interface assertions check known payloads, VALID/payload persistence, legal response codes for this DUT, outstanding request credits, response clearing on reset, and bounded completion. Write completion starts after both AW and W are accepted and does not require BREADY. Response bounds are this environment's contract, not an AXI protocol latency requirement.
 
 The open-source workflow builds pinned Verilator 5.052 and upstream UVM 2020.3.1, enables assertions and coverage, and requires zero UVM_ERROR/UVM_FATAL plus scoreboard PASS. Four-state X/Z behavior is not validated by a two-state simulator. Do not infer coverage closure from a green compile or protocol-only result.
+
+Run the four-test matrix after building the Verilator UVM binary with assertions and coverage enabled. Keep Z3 on PATH for constrained randomization.
+
+```bash
+scripts/run_uvm.sh build/uvm/uvm_sim build/uvm-logs
+# Optional arguments after the output directory specify seeds.
+```
+
+The runner keeps a transcript and separate coverage database for each test and seed. It checks process status, scoreboard PASS, and zero UVM errors and fatals. See the [local run table](docs/REGRESSION_SUMMARY.md) for the three-seed result.
 
 ## Actual-DUT formal scope
 

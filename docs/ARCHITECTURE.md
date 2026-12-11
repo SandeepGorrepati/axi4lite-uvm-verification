@@ -27,9 +27,15 @@
 
 ## Component roles
 - **sequencer/driver** — arbitrate and drive AXI4-Lite handshakes from transactions.
-- **monitor** — reconstruct completed transactions, broadcast on an analysis port.
+- **monitor** — publish writes at first sampled BVALID and reads on R handshake; discard partial captures on reset.
 - **scoreboard** — predicted-memory reference model; checks read data **and** the
   response code (OKAY in-range / DECERR out-of-range).
 - **coverage** — functional coverage model (see `COVERAGE_PLAN.md`).
 - **RAL** — register/memory abstraction (`regmodel.mem.write/read`).
 - **SVA** — protocol legality, bound in the interface.
+
+## Mid-transaction reset
+
+The driver checks sampled reset while waiting on each request, programmable delay and response. It idles bus outputs and calls item_done once even if reset aborts the item. The sequence sees reset_aborted; RAL maps it to UVM_NOT_OK. A queued item waits for reset release before it drives the bus.
+
+The monitor discards partial AW/W/AR state on sampled reset. A write with sampled BVALID already committed in this DUT, so the scoreboard retains the update even if reset prevents its B handshake. The scoreboard preserves memory across reset. The directed test schedules falling-edge reset after observing the selected phase at a clock edge. A reset between an internal commit and its first sampled BVALID is outside that test's model contract.

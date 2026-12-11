@@ -51,20 +51,26 @@ jobs:
             .tools/uvm/src/uvm_pkg.sv tb/axi4lite_if.sv tb/axi4lite_pkg.sv \
             rtl/axi4lite_slave.sv tb/tb_top.sv --top-module tb_top \
             --Mdir build/uvm -o uvm_sim 2>&1 | tee uvm-build.log
-      - name: UVM regression with zero-error and scoreboard gates
+      - name: Run the four-test UVM matrix across three seeds
         shell: bash
         run: |
           set -euo pipefail
-          for test in axi4lite_sanity_test axi4lite_regression_test axi4lite_ral_test; do
-            build/uvm/uvm_sim +UVM_TESTNAME="$test" +verilator+seed+20261022 2>&1 | tee "uvm-$test.log"
-            grep -E 'UVM_ERROR[[:space:]]*:[[:space:]]*0' "uvm-$test.log"
-          grep -E 'UVM_FATAL[[:space:]]*:[[:space:]]*0' "uvm-$test.log"
-            grep 'RESULT: PASS' "uvm-$test.log"
-          done
+          scripts/run_uvm.sh build/uvm/uvm_sim build/uvm-logs | tee uvm-matrix.log
+      - name: Check detection of an unsolicited read response
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          if build/uvm/uvm_sim +UVM_TESTNAME=axi4lite_sanity_test +INJECT_ORPHAN_RESPONSE \
+              +verilator+seed+20261022 > uvm-orphan-negative.log 2>&1; then
+            cat uvm-orphan-negative.log
+            exit 1
+          fi
+          grep -F '[SVA] Unsolicited RVALID' uvm-orphan-negative.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: uvm-evidence
           path: |
             uvm-*.log
-            coverage.dat
+            build/uvm-logs/

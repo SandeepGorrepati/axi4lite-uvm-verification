@@ -112,3 +112,71 @@ class axi4lite_ral_test extends axi4lite_base_test;
     endtask
 endclass
 
+
+class axi4lite_reset_seq extends uvm_sequence #(axi4lite_seq_item);
+    `uvm_object_utils(axi4lite_reset_seq)
+    typedef enum {RUN, CANCEL_AW, CANCEL_W, CANCEL_B, CANCEL_R} reset_point;
+    virtual axi4lite_if vif;
+
+    function new(string name = "axi4lite_reset_seq");
+        super.new(name);
+    endfunction
+
+    task access_word(bit write_op, bit [31:0] data, reset_point point = RUN);
+        axi4lite_seq_item tr = axi4lite_seq_item::type_id::create("reset_item");
+        start_item(tr);
+        tr.dir = write_op ? axi4lite_seq_item::AXI_WRITE : axi4lite_seq_item::AXI_READ;
+        tr.addr = 'h24;
+        tr.data = data;
+        tr.strb = '1;
+        tr.aw_delay = point == CANCEL_W ? 6 : 0;
+        tr.w_delay = point == CANCEL_AW ? 6 : 0;
+        tr.b_delay = point == CANCEL_B ? 6 : 0;
+        tr.r_delay = point == CANCEL_R ? 6 : 0;
+        fork
+            finish_item(tr);
+            begin
+                if (point != RUN) begin
+                    do @(vif.mon_cb); while (!(
+                        (point == CANCEL_AW && vif.mon_cb.awvalid && vif.mon_cb.awready) ||
+                        (point == CANCEL_W && vif.mon_cb.wvalid && vif.mon_cb.wready) ||
+                        (point == CANCEL_B && vif.mon_cb.bvalid && !vif.mon_cb.bready) ||
+                        (point == CANCEL_R && vif.mon_cb.rvalid && !vif.mon_cb.rready)));
+                    vif.reset_request = 1;
+                    wait (!vif.reset_request);
+                    `uvm_info("RESET", $sformatf("Exercised %s", point.name()), UVM_LOW)
+                end
+            end
+        join
+        if (tr.reset_aborted != (point != RUN))
+            `uvm_fatal("RESET", $sformatf("Unexpected abort status at %s", point.name()))
+        if (point == RUN && (tr.resp != 0 || (!write_op && tr.data !== data)))
+            `uvm_fatal("RESET", $sformatf("Post-reset response=%b data=%h expected=%h", tr.resp, tr.data, data))
+    endtask
+
+    task body();
+        access_word(1, 'h12345678);
+        access_word(1, 'hbad00001, CANCEL_AW);
+        access_word(0, 'h12345678);
+        access_word(1, 'hbad00002, CANCEL_W);
+        access_word(0, 'h12345678);
+        access_word(1, 'h98765432, CANCEL_B);
+        access_word(0, 'h98765432, CANCEL_R);
+        access_word(0, 'h98765432);
+        access_word(1, 'h55aaff00);
+        access_word(0, 'h55aaff00);
+    endtask
+endclass
+
+class axi4lite_reset_test extends axi4lite_base_test;
+    `uvm_component_utils(axi4lite_reset_test)
+    function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+    task run_phase(uvm_phase phase);
+        axi4lite_reset_seq seq = axi4lite_reset_seq::type_id::create("reset_seq");
+        phase.raise_objection(this);
+        seq.vif = env.agent.mon.vif;
+        seq.start(env.agent.sqr);
+        phase.drop_objection(this);
+    endtask
+endclass

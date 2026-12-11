@@ -17,6 +17,14 @@ module tb_top;
     // Interface
     axi4lite_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) intf (.aclk(aclk), .aresetn(aresetn));
 
+    initial begin : orphan_mutation
+        if (!$test$plusargs("INJECT_ORPHAN_RESPONSE")) disable orphan_mutation;
+        @(posedge aresetn);
+        force intf.rvalid = 1'b1;
+        repeat (2) @(negedge aclk);
+        release intf.rvalid;
+    end
+
     // DUT
     axi4lite_slave #(.ADDR_WIDTH(32), .DATA_WIDTH(32), .MEM_WORDS(256)) dut (
         .aclk    (aclk),
@@ -33,8 +41,16 @@ module tb_top;
     // Reset
     initial begin
         aresetn = 0;
-        repeat (5) @(posedge aclk);
+        repeat (5) @(negedge aclk);
         aresetn = 1;
+        forever begin
+            wait (intf.reset_request);
+            @(negedge aclk);
+            aresetn = 0;
+            repeat (3) @(negedge aclk);
+            aresetn = 1;
+            intf.reset_request = 0;
+        end
     end
 
     // Hand the interface to the UVM components and launch

@@ -64,6 +64,8 @@ module axi4lite_slave #(
     logic [DATA_WIDTH/8-1:0] wstrb_q;
     logic                  w_hs_q;      // write-data captured, awaiting address
 
+    wire do_write = aw_hs_q && w_hs_q && !bvalid;
+
     // This helper extracts word-index bits only; the full address is range-checked separately.
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic [MEM_AW-1:0] word_index(input logic [ADDR_WIDTH-1:0] a);
@@ -122,7 +124,6 @@ module axi4lite_slave #(
     end
 
     // A write commits once both address and data have been captured
-    wire do_write = aw_hs_q && w_hs_q && !bvalid;
 
     //--------------------------------------------------------------------------
     // Memory write with byte strobes + write response channel

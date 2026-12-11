@@ -21,57 +21,58 @@ class axi4lite_monitor extends uvm_monitor;
     endfunction
 
     task run_phase(uvm_phase phase);
-        @(posedge vif.aresetn);
-        fork
-            monitor_writes();
-            monitor_reads();
-        join
-    endtask
-
-    //--------------------------------------------------------------------------
-    // Reconstruct a write from the AW + W handshakes, publish at B handshake.
-    //--------------------------------------------------------------------------
-    task monitor_writes();
+        axi4lite_seq_item wr, rd;
+        bit got_aw = 0, got_w = 0, write_reported = 0;
         forever begin
-            bit [31:0] a, d; bit [3:0] s; bit got_aw = 0, got_w = 0;
-            // Collect address and data handshakes (order-independent)
-            while (!(got_aw && got_w)) begin
-                @(vif.mon_cb);
-                if (vif.mon_cb.awvalid && vif.mon_cb.awready) begin
-                    a = vif.mon_cb.awaddr; got_aw = 1;
+            @(vif.mon_cb);
+            if (!vif.mon_cb.aresetn) begin
+                wr = null;
+                rd = null;
+                got_aw = 0;
+                got_w = 0;
+                write_reported = 0;
+                continue;
+            end
+
+            // With this DUT, memory commits when BVALID rises, even if
+            // the master never handshakes B before reset.
+            if (wr != null && got_aw && got_w && vif.mon_cb.bvalid) begin
+                if (!write_reported) begin
+                    wr.resp = vif.mon_cb.bresp;
+                    ap.write(wr);
+                    write_reported = 1;
                 end
-                if (vif.mon_cb.wvalid && vif.mon_cb.wready) begin
-                    d = vif.mon_cb.wdata; s = vif.mon_cb.wstrb; got_w = 1;
+                if (vif.mon_cb.bready) begin
+                    wr = null;
+                    got_aw = 0;
+                    got_w = 0;
+                    write_reported = 0;
                 end
             end
-            // Wait for the response handshake, then publish
-            do @(vif.mon_cb); while (!(vif.mon_cb.bvalid && vif.mon_cb.bready));
-            begin
-                axi4lite_seq_item tr = axi4lite_seq_item::type_id::create("mon_wr");
-                tr.dir = axi4lite_seq_item::AXI_WRITE;
-                tr.addr = a; tr.data = d; tr.strb = s; tr.resp = vif.mon_cb.bresp;
-                ap.write(tr);
+            if (rd != null && vif.mon_cb.rvalid && vif.mon_cb.rready) begin
+                rd.data = vif.mon_cb.rdata;
+                rd.resp = vif.mon_cb.rresp;
+                ap.write(rd);
+                rd = null;
+            end
+
+            if (vif.mon_cb.awvalid && vif.mon_cb.awready) begin
+                if (wr == null) wr = axi4lite_seq_item::type_id::create("mon_wr");
+                wr.dir = axi4lite_seq_item::AXI_WRITE;
+                wr.addr = vif.mon_cb.awaddr;
+                got_aw = 1;
+            end
+            if (vif.mon_cb.wvalid && vif.mon_cb.wready) begin
+                if (wr == null) wr = axi4lite_seq_item::type_id::create("mon_wr");
+                wr.data = vif.mon_cb.wdata;
+                wr.strb = vif.mon_cb.wstrb;
+                got_w = 1;
+            end
+            if (vif.mon_cb.arvalid && vif.mon_cb.arready) begin
+                rd = axi4lite_seq_item::type_id::create("mon_rd");
+                rd.dir = axi4lite_seq_item::AXI_READ;
+                rd.addr = vif.mon_cb.araddr;
             end
         end
     endtask
-
-    //--------------------------------------------------------------------------
-    // Reconstruct a read from the AR handshake + R handshake.
-    //--------------------------------------------------------------------------
-    task monitor_reads();
-        forever begin
-            bit [31:0] a;
-            do @(vif.mon_cb); while (!(vif.mon_cb.arvalid && vif.mon_cb.arready));
-            a = vif.mon_cb.araddr;
-            do @(vif.mon_cb); while (!(vif.mon_cb.rvalid && vif.mon_cb.rready));
-            begin
-                axi4lite_seq_item tr = axi4lite_seq_item::type_id::create("mon_rd");
-                tr.dir = axi4lite_seq_item::AXI_READ;
-                tr.addr = a; tr.data = vif.mon_cb.rdata; tr.strb = 4'h0;
-                tr.resp = vif.mon_cb.rresp;
-                ap.write(tr);
-            end
-        end
-    endtask
-
 endclass

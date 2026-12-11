@@ -10,6 +10,8 @@ interface axi4lite_if #(
     parameter int MAX_RESPONSE_CYCLES = 32
 )(input logic aclk, input logic aresetn);
 
+    bit reset_request;
+
     // Write address
     logic [ADDR_WIDTH-1:0]   awaddr;
     logic                    awvalid;
@@ -39,7 +41,7 @@ interface axi4lite_if #(
     clocking drv_cb @(posedge aclk);
         default input #1step output #1;
         output awaddr, awvalid, wdata, wstrb, wvalid, bready, araddr, arvalid, rready;
-        input  awready, wready, bresp, bvalid, arready, rdata, rresp, rvalid;
+        input  aresetn, awready, wready, bresp, bvalid, arready, rdata, rresp, rvalid;
     endclocking
 
     //--------------------------------------------------------------------------
@@ -47,7 +49,7 @@ interface axi4lite_if #(
     //--------------------------------------------------------------------------
     clocking mon_cb @(posedge aclk);
         default input #1step;
-        input awaddr, awvalid, awready, wdata, wstrb, wvalid, wready,
+        input aresetn, awaddr, awvalid, awready, wdata, wstrb, wvalid, wready,
               bresp, bvalid, bready, araddr, arvalid, arready,
               rdata, rresp, rvalid, rready;
     endclocking
@@ -120,6 +122,33 @@ interface axi4lite_if #(
     A_READ_GETS_RDATA : assert property
         ((arvalid && arready) |-> ##[1:MAX_RESPONSE_CYCLES] rvalid)
         else $error("[SVA] Accepted read exceeded response bound");
+    // Response credits separate existence/order from bounded timing.
+    int unsigned b_credits, r_credits;
+    wire read_accept = arvalid && arready;
+    always_ff @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            b_credits <= 0;
+            r_credits <= 0;
+        end else begin
+            case ({write_pair, bvalid && bready && (b_credits != 0)})
+                2'b10: b_credits <= b_credits + 1;
+                2'b01: b_credits <= b_credits - 1;
+                default: ;
+            endcase
+            case ({read_accept, rvalid && rready && (r_credits != 0)})
+                2'b10: r_credits <= r_credits + 1;
+                2'b01: r_credits <= r_credits - 1;
+                default: ;
+            endcase
+        end
+    end
+    A_B_HAS_REQUEST : assert property (bvalid |-> b_credits != 0)
+        else $error("[SVA] Unsolicited BVALID");
+    A_R_HAS_REQUEST : assert property (rvalid |-> r_credits != 0)
+        else $error("[SVA] Unsolicited RVALID");
+    A_RESET_RESPONSES : assert property
+        (@(posedge aclk) disable iff (1'b0) (!aresetn |=> !bvalid && !rvalid))
+        else $error("[SVA] Response survived reset");
     // synopsys translate_on
 
 endinterface

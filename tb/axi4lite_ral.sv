@@ -71,7 +71,7 @@ class axi4lite_reg_adapter extends uvm_reg_adapter;
         rw.addr   = t.addr;
         rw.data   = t.data;
         // OKAY (2'b00) -> IS_OK; anything else (DECERR) -> ERROR
-        rw.status = (t.resp == 2'b00) ? UVM_IS_OK : UVM_NOT_OK;
+        rw.status = (!t.reset_aborted && t.resp == 2'b00) ? UVM_IS_OK : UVM_NOT_OK;
     endfunction
 endclass
 

@@ -18,15 +18,16 @@ class axi4lite_driver extends uvm_driver #(axi4lite_seq_item);
     endfunction
 
     task run_phase(uvm_phase phase);
-        // idle the master signals out of reset
-        reset_signals();
-        @(posedge vif.aresetn);
         @(vif.drv_cb);
+        reset_signals();
         forever begin
             axi4lite_seq_item tr;
             seq_item_port.get_next_item(tr);
+            do @(vif.drv_cb); while (!vif.drv_cb.aresetn);
+            tr.reset_aborted = 1;
             if (tr.dir == axi4lite_seq_item::AXI_WRITE) drive_write(tr);
             else                                        drive_read(tr);
+            reset_signals();
             seq_item_port.item_done();
         end
     endtask
@@ -43,56 +44,78 @@ class axi4lite_driver extends uvm_driver #(axi4lite_seq_item);
         vif.drv_cb.araddr  <= '0;
     endtask
 
-    //--------------------------------------------------------------------------
-    // AXI4-Lite write: drive AW and W concurrently, then accept B response.
-    //--------------------------------------------------------------------------
+    // Sample reset on every cycle, including programmable channel delays.
     task drive_write(axi4lite_seq_item tr);
-        // AW and W are independent; hold BREADY low until the response is observed.
-        vif.drv_cb.bready <= 0;
-        fork
-            begin
-                repeat(tr.aw_delay) @(vif.drv_cb);
-                vif.drv_cb.awaddr <= tr.addr;
-                vif.drv_cb.awvalid <= 1;
-                do @(vif.drv_cb); while(!vif.drv_cb.awready);
+        bit aw_pending = 0, w_pending = 0;
+        bit aw_done = 0, w_done = 0;
+        for (int unsigned cycle = 0; ; cycle++) begin
+            if (aw_pending && vif.drv_cb.awready) begin
+                aw_pending = 0;
+                aw_done = 1;
                 vif.drv_cb.awvalid <= 0;
             end
-            begin
-                repeat(tr.w_delay) @(vif.drv_cb);
+            if (w_pending && vif.drv_cb.wready) begin
+                w_pending = 0;
+                w_done = 1;
+                vif.drv_cb.wvalid <= 0;
+            end
+            if (aw_done && w_done) break;
+            if (cycle == tr.aw_delay) begin
+                aw_pending = 1;
+                vif.drv_cb.awaddr <= tr.addr;
+                vif.drv_cb.awvalid <= 1;
+            end
+            if (cycle == tr.w_delay) begin
+                w_pending = 1;
                 vif.drv_cb.wdata <= tr.data;
                 vif.drv_cb.wstrb <= tr.strb;
                 vif.drv_cb.wvalid <= 1;
-                do @(vif.drv_cb); while(!vif.drv_cb.wready);
-                vif.drv_cb.wvalid <= 0;
             end
-        join
-        do @(vif.drv_cb); while(!vif.drv_cb.bvalid);
-        repeat(tr.b_delay) @(vif.drv_cb);
-        tr.resp = vif.drv_cb.bresp;
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end
+
+        do begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end while (!vif.drv_cb.bvalid);
+        repeat (tr.b_delay) begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end
         vif.drv_cb.bready <= 1;
-        @(vif.drv_cb);
-        vif.drv_cb.bready <= 0;
+        do begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end while (!vif.drv_cb.bvalid);
+        tr.resp = vif.drv_cb.bresp;
+        tr.reset_aborted = 0;
     endtask
 
-    //--------------------------------------------------------------------------
-    // AXI4-Lite read: drive AR, then capture R.
-    //--------------------------------------------------------------------------
     task drive_read(axi4lite_seq_item tr);
-        vif.drv_cb.araddr  <= tr.addr;
-        vif.drv_cb.arvalid <= 1'b1;
-        vif.drv_cb.rready  <= 1'b0;
+        vif.drv_cb.araddr <= tr.addr;
+        vif.drv_cb.arvalid <= 1;
+        do begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end while (!vif.drv_cb.arready);
+        vif.drv_cb.arvalid <= 0;
 
-        do @(vif.drv_cb); while (!vif.drv_cb.arready);
-        vif.drv_cb.arvalid <= 1'b0;
-
-        do @(vif.drv_cb); while (!vif.drv_cb.rvalid);
-        repeat(tr.r_delay) @(vif.drv_cb);
+        do begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end while (!vif.drv_cb.rvalid);
+        repeat (tr.r_delay) begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end
         vif.drv_cb.rready <= 1;
-        tr.data = vif.drv_cb.rdata;     // result returned to the sequence
+        do begin
+            @(vif.drv_cb);
+            if (!vif.drv_cb.aresetn) return;
+        end while (!vif.drv_cb.rvalid);
+        tr.data = vif.drv_cb.rdata;
         tr.resp = vif.drv_cb.rresp;
-        @(vif.drv_cb);
-        vif.drv_cb.rready <= 1'b0;
+        tr.reset_aborted = 0;
     endtask
-
 endclass
-

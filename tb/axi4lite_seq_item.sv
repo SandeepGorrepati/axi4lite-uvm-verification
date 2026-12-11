@@ -16,6 +16,7 @@ class axi4lite_seq_item extends uvm_sequence_item;
         aw_delay inside {[0:6]}; w_delay inside {[0:6]};
         b_delay inside {[0:6]}; r_delay inside {[0:6]};
     }
+    bit                 reset_aborted;
     bit [1:0]           resp;     // captured response (OKAY / DECERR)
 
     // Memory is 256 words (0x000-0x3FC). Addresses are word-aligned. By default
@@ -34,6 +35,7 @@ class axi4lite_seq_item extends uvm_sequence_item;
         `uvm_field_int(data, UVM_ALL_ON)
         `uvm_field_int(strb, UVM_ALL_ON)
         `uvm_field_int(resp, UVM_ALL_ON)
+        `uvm_field_int(reset_aborted, UVM_ALL_ON)
     `uvm_object_utils_end
 
     function new(string name = "axi4lite_seq_item");

@@ -72,6 +72,8 @@ module axi4lite_slave #(
         word_index = a[ADDR_LSB +: MEM_AW];
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
+    // Keep function expansion off the memory NBA left-hand side (Verilator 5.032).
+    wire [MEM_AW-1:0] write_index = word_index(awaddr_q);
 
     //--------------------------------------------------------------------------
     // Write address channel handshake
@@ -145,11 +147,11 @@ module axi4lite_slave #(
                     // A partial-strobe write should only update selected bytes; this
                     // corrupts the others. The scoreboard's reference model honors WSTRB,
                     // so the byte-strobe directed test produces a READ MISMATCH. See README.
-                    mem[word_index(awaddr_q)] <= wdata_q;
+                    mem[write_index] <= wdata_q;
 `else
                     for (b = 0; b < DATA_WIDTH/8; b++) begin
                         if (wstrb_q[b])
-                            mem[word_index(awaddr_q)][b*8 +: 8] <= wdata_q[b*8 +: 8];
+                            mem[write_index][b*8 +: 8] <= wdata_q[b*8 +: 8];
                     end
 `endif
 `ifdef INJECT_BRESP_ERR

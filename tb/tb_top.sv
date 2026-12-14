@@ -20,6 +20,8 @@ module tb_top;
     initial begin : orphan_mutation
         if (!$test$plusargs("INJECT_ORPHAN_RESPONSE")) disable orphan_mutation;
         @(posedge aresetn);
+        // Leave the first post-reset sample to A_RESET_RESPONSES.
+        @(negedge aclk);
         force intf.rvalid = 1'b1;
         repeat (2) @(negedge aclk);
         release intf.rvalid;

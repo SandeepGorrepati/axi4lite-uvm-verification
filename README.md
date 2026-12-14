@@ -71,3 +71,7 @@ This is bounded safety through 24 steps, not an unbounded proof, AXI certificati
 - Added real channel skew/backpressure and a checker mutation gate.
 
 Full evidence and limitations are in [regression summary](docs/REGRESSION_SUMMARY.md) and Actions logs. No paid simulator, FPGA board, or subscription is required for the protocol and formal flows.
+
+### Unsolicited response control
+
+With `+INJECT_ORPHAN_RESPONSE`, the injector leaves the first rising edge after reset release quiet. The reset assertion still checks that edge because its implication is non-overlapping. Forcing RVALID on the following falling edge isolates the missing read credit at 65 ns. The gate requires both simulator failure and the specific unsolicited RVALID diagnostic. A reset failure alone cannot pass it.

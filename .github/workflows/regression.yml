@@ -34,6 +34,27 @@ jobs:
             fi
             grep -E '(R|B) response' "$mutant.log"
           done
+      - name: Reject write-first behavior on full-word collisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F 'PASS: 48 same-word collisions' protocol.log
+          # Only mutate a disposable simulation copy. Serial traffic must still pass.
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path("rtl/axi4lite_slave.sv").read_text()
+          target = "rdata <= mem[word_index(araddr)];"
+          if src.count(target) != 1:
+              raise SystemExit("Read path changed; review collision mutation")
+          mutant = "if (do_write && awaddr_q == araddr && (&wstrb_q)) rdata <= wdata_q; else " + target
+          Path("build/write_first.sv").write_text(src.replace(target, mutant))
+          PY
+          iverilog -g2012 -s tb_protocol -o build/collision build/write_first.sv tb/tb_protocol.sv
+          if vvp build/collision > collision.log 2>&1; then
+            echo 'ERROR: write-first mutant escaped'
+            exit 1
+          fi
+          grep -F 'R response/stability addr=00000000 got=eeddccbb expected=11223344' collision.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

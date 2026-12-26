@@ -46,6 +46,54 @@ module tb_protocol;
       $fatal(1,"R response addr=%h got=%h expected=%h",a,rdata,exp);
     rready=1; @(negedge aclk); rready=0;
   endtask
+  // DUT-specific: the slave samples memory when it raises ARREADY.
+  // A simultaneous nonblocking write therefore returns the pre-write word.
+  integer collisions=0, dual_stalls=0;
+  always @(posedge aclk) if (aresetn) begin
+    if (dut.do_write && arvalid && !arready && !rvalid &&
+        araddr == dut.awaddr_q) collisions <= collisions + 1;
+    if (bvalid && !bready && rvalid && !rready) dual_stalls <= dual_stalls + 1;
+  end
+
+  task automatic overlap_matrix;
+    integer profile, mask, lane, skew_a, skew_w, stalls_before;
+    reg [31:0] merged;
+    begin
+      write_word(4,32'hcafef00d,15,0,0,0,0);
+      for (profile=0; profile<3; profile=profile+1) begin
+        skew_a = (profile==2) ? 2 : 0;
+        skew_w = (profile==1) ? 2 : 0;
+        for (mask=0; mask<16; mask=mask+1) begin
+          write_word(0,32'h11223344,15,0,0,0,0);
+          merged = 32'h11223344;
+          for (lane=0; lane<4; lane=lane+1)
+            if (mask[lane]) merged[8*lane +: 8] = 8'hff ^ merged[8*lane +: 8];
+          stalls_before = dual_stalls;
+          fork
+            write_word(0,32'heeddccbb,mask[3:0],skew_a,skew_w,6,0);
+            begin
+              // Commit is two edges after the later channel first asserts VALID.
+              repeat(2+skew_a+skew_w) @(negedge aclk);
+              read_word(0,32'h11223344,3,0);
+            end
+          join
+          if (dual_stalls <= stalls_before) $fatal(1,"missing concurrent stalls");
+          read_word(0,merged,0,0);
+          // An independent read must progress even while B is stalled.
+          fork
+            write_word(0,merged,15,skew_a,skew_w,10,0);
+            begin
+              wait(bvalid === 1'b1);
+              read_word(4,32'hcafef00d,1,0);
+              if (bvalid !== 1 || bready !== 0) $fatal(1,"read missed stalled B");
+            end
+          join
+        end
+      end
+      if (collisions != 48) $fatal(1,"expected 48 collisions, got %0d",collisions);
+      $display("PASS: %0d same-word collisions, 48 independent reads under B stall, %0d dual-stall cycles",collisions,dual_stalls);
+    end
+  endtask
   integer f,rc,n=0,ad,wd,bh,rh,br,rr;
   reg [31:0] a,d,s,ra,exp;
   initial begin
@@ -59,6 +107,7 @@ module tb_protocol;
       read_word(ra,exp,rh,rr[1:0]); n=n+1;
     end
     $fclose(f);
+    overlap_matrix();
     // Reset cancels a partial write; no orphan response may appear.
     send_aw(0,0);
     aresetn=0; repeat(3) @(negedge aclk); aresetn=1;
